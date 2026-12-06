@@ -61,7 +61,7 @@ class ProvisionalCucTests(unittest.TestCase):
                 self.assertEqual(identity.version, "0.4.0")
                 self.assertEqual(identity.manifest_sha256, MANIFEST)
                 self.assertEqual(set(p.args[0].name for p in digest.call_args_list), set(EXPECTED))
-                with self.assertRaisesRegex(ValueError, "compatibility"):
+                with self.assertRaisesRegex(ValueError, "exact reviewed CUC identity"):
                     _compatibility_payload(SimpleNamespace(compatibility=identity))
             for name, (size, _) in EXPECTED.items():
                 with self.subTest(name=name):
