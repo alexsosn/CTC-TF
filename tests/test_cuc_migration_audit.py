@@ -3,6 +3,7 @@ import io
 import json
 import unittest
 from contextlib import redirect_stdout
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -66,6 +67,29 @@ class CucMigrationAuditTests(unittest.TestCase):
                     baseline=old, candidate=damaged,
                     baseline_index=self.old, candidate_index=self.new,
                 )
+
+    def test_previously_absent_tablet_contributes_source_targets_and_new_matches(self):
+        old_index = replace(self.old, tablet_nodes={})
+        old = align_burns_source(self.source, old_index)
+        new = align_burns_source(self.source, self.new)
+        self.assertTrue(all(not annotation.occurrences for annotation in old))
+        stats = audit.aggregate_cuc_migration(
+            baseline=old, candidate=new,
+            baseline_index=old_index, candidate_index=self.new,
+        )
+        self.assertEqual(stats["occurrences"], 4)
+        self.assertEqual(stats["exact_lexical"], {
+            "baseline": 0, "candidate": 3, "retained": 0, "lost": 0, "gained": 3,
+        })
+        self.assertEqual(stats["occurrence_transitions"]["out_of_cuc:tablet_not_in_cuc->exact_lexical"], 3)
+        # A missing occurrence in an aligned annotation is corruption, not
+        # an implicit missing-tablet target.
+        damaged = (replace(new[0], occurrences=()), *new[1:])
+        with self.assertRaisesRegex(ValueError, "identity"):
+            audit.aggregate_cuc_migration(
+                baseline=old, candidate=damaged,
+                baseline_index=old_index, candidate_index=self.new,
+            )
 
     def test_cli_comparison_loads_source_once_and_keeps_stdout_aggregate_only(self):
         stdout = io.StringIO()
