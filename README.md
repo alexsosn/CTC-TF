@@ -25,6 +25,56 @@ The parsers can download source material if absent. For offline input use `--no-
 
 ## Feature-only module over reviewed CUC
 
+### Native materialization with published CUC 0.4.0
+
+For new research use the CUC release [v0.4.0](https://github.com/DT-UCPH/cuc/releases/tag/v0.4.0),
+commit `4ae4c9312a161e938c9173c718d359d84721ca8c`. With your local licensed
+Workbook CSVs already extracted into `output/`, use a fresh output directory:
+
+```bash
+(
+  set -eu
+  python -m pip install .
+  CUC_DIR="$HOME/data/cuc-040"
+  BURNS_MODULE="$HOME/data/burns-feature-module-040"
+  CUC_TF="$CUC_DIR/tf/0.4.0"
+  mkdir -p "$HOME/data"
+  test ! -e "$CUC_DIR"
+  git clone --filter=blob:none --no-checkout https://github.com/DT-UCPH/cuc.git "$CUC_DIR"
+  git -C "$CUC_DIR" checkout --detach 4ae4c9312a161e938c9173c718d359d84721ca8c
+  test "$(git -C "$CUC_DIR" rev-parse HEAD)" = "4ae4c9312a161e938c9173c718d359d84721ca8c"
+  test ! -e "$BURNS_MODULE"
+  ugarit-context-parsing module output --input-format csv \
+    --cuc "$CUC_TF" --output "$BURNS_MODULE"
+)
+```
+
+The native `module` command selects the parent by exact warp bytes and checks
+all required file fingerprints, never the directory name. Load the new output
+only with this CUC 0.4.0 parent. Do not copy old Burns node IDs or combine a
+0.2.8 overlay with 0.4.0. The v3 feature metadata and local report identify
+the exact parent; no new nodes or warp are emitted. The same command still
+supports the exact 0.2.8 parent below. The legacy `module-v1` path remains
+0.2.8-only. Catalogue aliases and RIH alternate names are not new inferred
+Burns reference mappings.
+
+To compare alignment coverage across the two parents without producing a
+module, use the same local PDF Workbooks:
+
+```bash
+python scripts/audit_burns_alignment.py --workbooks /path/to/Workbooks \
+  --cuc /path/to/cuc-028/tf/0.2.8 \
+  --compare-cuc-040 /path/to/cuc-040/tf/0.4.0
+```
+
+The added `cuc_migration` object is aggregate-only. Its target count includes
+parsed source references previously suppressed because their tablets were
+absent. Retained exact matches are compared by section, ordered tokens and
+word positions, not by numeric node IDs. This is a structural diagnostic,
+not proof of unchanged editorial readings. Private report flags continue to
+refer to the baseline. The catalog-managed Agora producer retains its reviewed
+0.2.8 binding until the separate registry/producer qualification is complete.
+
 ### Quickstart with the exact reviewed CUC
 
 From this software checkout, after extracting licensed Burns Workbooks CSVs

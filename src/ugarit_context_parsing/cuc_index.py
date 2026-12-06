@@ -69,6 +69,32 @@ REVIEWED_CUC_SECTION_TYPES = ("tablet", "column", "line")
 REVIEWED_CUC_SECTION_FEATURES = ("tablet", "column", "line")
 
 
+# Exact published CUC v0.4.0 profile. Keep the 0.2.8 profile and its
+# legacy compatibility payload immutable for reproducing historical modules.
+CUC_040_COMMIT = "4ae4c9312a161e938c9173c718d359d84721ca8c"
+CUC_040_VERSION = "0.4.0"
+CUC_040_MANIFEST_SHA256 = (
+    "db7f8cb32a1e7308925994eeeaaa809274b3b0bab0ff0ca33dd7eb89d7ec89aa"
+)
+CUC_040_FILES: Mapping[str, CucFileFingerprint] = MappingProxyType({
+    "column.tf": CucFileFingerprint(1589, "78a72baa2e80061ff3fc1128acef39df3b1ae4ae427d111a5b35a44094ab0e54"),
+    "g_cons.tf": CucFileFingerprint(146536, "ad79f4fcdb2f5161d812fb47dda9f909b067e7e71f8b63d6190e05ebf27f0730"),
+    "line.tf": CucFileFingerprint(25080, "b99b306e815058dfef26a072d2c3409d3db3ce7b71306f0d14087451337c68e7"),
+    "line_label.tf": CucFileFingerprint(25195, "f96635e705477fdc596ac90bb5f56474a98fd3e16206ecdab24f9fc69b35695c"),
+    "oslots.tf": CucFileFingerprint(560299, "c74c54ca500de1a44a7c96dd2af119ad207663ecafc0dc64feab21adc89aef35"),
+    "otext.tf": CucFileFingerprint(423, "032cc878bb658713b05e52dba4157d4d001fc818ed89260bf8169c534a4f7c07"),
+    "otype.tf": CucFileFingerprint(425, "7287299f8956c59c4c5a2bd8c819ad642db1d2422362108d0876d89d6f66394c"),
+    "tablet.tf": CucFileFingerprint(4583, "4e51049020ce21b538caf936b2980bed4c58c8b06195e41754e187655c882f11"),
+    "tablet@rih.tf": CucFileFingerprint(4989, "fd2ce6d026f276eee5c23c526889648b39d2d11ff67bd9e0c544ec5bab4777c1"),
+})
+CUC_040_COUNTS: Mapping[str, int] = MappingProxyType({
+    "sign": 177132, "alias": 3, "boundary": 1417, "column": 534,
+    "line": 9554, "tablet": 456, "word": 33012,
+})
+CUC_040_REQUIRED_FEATURES = ("column", "g_cons", "line", "line_label", "tablet", "tablet@rih")
+CUC_040_SECTION_FEATURES = ("tablet", "column", "line_label")
+
+
 @dataclass(frozen=True)
 class CucCompatibility:
     repository: str
@@ -151,6 +177,25 @@ def reviewed_cuc_compatibility_payload() -> dict[str, object]:
     }
 
 
+def cuc_040_compatibility_payload() -> dict[str, object]:
+    """Canonical native feature-module compatibility for published CUC 0.4.0."""
+    return {
+        "schema": REVIEWED_CUC_COMPATIBILITY_SCHEMA,
+        "repository": REVIEWED_CUC_REPOSITORY,
+        "commit": CUC_040_COMMIT,
+        "version": CUC_040_VERSION,
+        "manifest_sha256": CUC_040_MANIFEST_SHA256,
+        "required_features": list(CUC_040_REQUIRED_FEATURES),
+        "node_type_counts": dict(sorted(CUC_040_COUNTS.items())),
+        "section_types": list(REVIEWED_CUC_SECTION_TYPES),
+        "section_features": list(CUC_040_SECTION_FEATURES),
+        "required_files": {
+            name: {"size": item.size, "sha256": item.sha256}
+            for name, item in sorted(CUC_040_FILES.items())
+        },
+    }
+
+
 def _sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -177,7 +222,14 @@ def _require_real_file(path: Path, *, label: str) -> None:
         raise CucCompatibilityError(f"required CUC {label} is not a regular file: {path.name}")
 
 
-def _verify_reviewed_cuc_files(path: str | Path) -> CucCompatibility:
+def _verify_cuc_files(
+    path: str | Path,
+    *,
+    files: Mapping[str, CucFileFingerprint],
+    expected_manifest: str,
+    commit: str,
+    version: str,
+) -> CucCompatibility:
     root = Path(path)
     if root.is_symlink():
         raise CucCompatibilityError(f"CUC TF directory is a disallowed symlink: {root}")
@@ -185,7 +237,7 @@ def _verify_reviewed_cuc_files(path: str | Path) -> CucCompatibility:
         raise CucCompatibilityError(f"CUC TF path must be a directory: {root}")
 
     actual: dict[str, CucFileFingerprint] = {}
-    for name, expected in REVIEWED_CUC_FILES.items():
+    for name, expected in files.items():
         candidate = root / name
         _require_real_file(candidate, label="feature")
         size = candidate.stat().st_size
@@ -199,18 +251,34 @@ def _verify_reviewed_cuc_files(path: str | Path) -> CucCompatibility:
         actual[name] = CucFileFingerprint(size=size, sha256=sha256)
 
     manifest_sha256 = _manifest_sha256(actual)
-    if manifest_sha256 != REVIEWED_CUC_MANIFEST_SHA256:
+    if manifest_sha256 != expected_manifest:
         raise CucCompatibilityError(
             "CUC required-files manifest fingerprint mismatch: "
-            f"expected {REVIEWED_CUC_MANIFEST_SHA256}; got {manifest_sha256}"
+            f"expected {expected_manifest}; got {manifest_sha256}"
         )
 
     return CucCompatibility(
         repository=REVIEWED_CUC_REPOSITORY,
-        commit=REVIEWED_CUC_COMMIT,
-        version=REVIEWED_CUC_VERSION,
+        commit=commit,
+        version=version,
         manifest_sha256=manifest_sha256,
         files=tuple(sorted(actual.items())),
+    )
+
+
+def _verify_reviewed_cuc_files(path: str | Path) -> CucCompatibility:
+    return _verify_cuc_files(
+        path, files=REVIEWED_CUC_FILES,
+        expected_manifest=REVIEWED_CUC_MANIFEST_SHA256,
+        commit=REVIEWED_CUC_COMMIT, version=REVIEWED_CUC_VERSION,
+    )
+
+
+def _verify_cuc_040_files(path: str | Path) -> CucCompatibility:
+    return _verify_cuc_files(
+        path, files=CUC_040_FILES,
+        expected_manifest=CUC_040_MANIFEST_SHA256,
+        commit=CUC_040_COMMIT, version=CUC_040_VERSION,
     )
 
 
@@ -465,11 +533,14 @@ def _snapshot_from_tf(
     )
 
 
-def build_reviewed_cuc_index(path: str | Path) -> ReviewedCucIndex:
-    """Verify exact reviewed CUC bytes, then build deterministic lookup indexes."""
-
-    supplied_root = Path(path)
-    compatibility = _verify_reviewed_cuc_files(supplied_root)
+def _load_verified_cuc_index(
+    supplied_root: Path,
+    *,
+    compatibility: CucCompatibility,
+    required_features: tuple[str, ...],
+    expected_counts: Mapping[str, int],
+    expected_section_features: tuple[str, ...],
+) -> ReviewedCucIndex:
     # Text-Fabric's location handling expects an absolute directory when a
     # caller supplies a relative path. Resolve only after the symlink and exact
     # byte checks above so path hardening remains authoritative.
@@ -482,7 +553,7 @@ def build_reviewed_cuc_index(path: str | Path) -> ReviewedCucIndex:
     from tf.fabric import Fabric
 
     api = Fabric(locations=[str(root)], modules=[""], silent="deep").load(
-        " ".join(REVIEWED_CUC_REQUIRED_FEATURES),
+        " ".join(required_features),
         silent="deep",
     )
     if not api:
@@ -495,9 +566,48 @@ def build_reviewed_cuc_index(path: str | Path) -> ReviewedCucIndex:
     )
     index = _build_index_from_snapshot(
         snapshot,
-        expected_counts=REVIEWED_CUC_COUNTS,
+        expected_counts=expected_counts,
         expected_section_types=REVIEWED_CUC_SECTION_TYPES,
-        expected_section_features=REVIEWED_CUC_SECTION_FEATURES,
+        expected_section_features=expected_section_features,
         compatibility=compatibility,
     )
     return replace(index, compatibility=compatibility)
+
+
+def build_reviewed_cuc_index(path: str | Path) -> ReviewedCucIndex:
+    """Verify the exact production-reviewed CUC 0.2.8 before indexing."""
+    return _load_verified_cuc_index(
+        Path(path),
+        compatibility=_verify_reviewed_cuc_files(path),
+        required_features=REVIEWED_CUC_REQUIRED_FEATURES,
+        expected_counts=REVIEWED_CUC_COUNTS,
+        expected_section_features=REVIEWED_CUC_SECTION_FEATURES,
+    )
+
+
+def has_cuc_040_warp(path: str | Path) -> bool:
+    """Select a known profile by bytes, never by directory name or version claim.
+
+    This is only a selector. The selected loader verifies every required file.
+    """
+    root = Path(path)
+    warp = root / "otype.tf"
+    if root.is_symlink() or not root.is_dir() or warp.is_symlink() or not warp.is_file():
+        return False
+    expected = CUC_040_FILES["otype.tf"]
+    return warp.stat().st_size == expected.size and _sha256_file(warp) == expected.sha256
+
+
+def build_cuc_040_index(path: str | Path) -> ReviewedCucIndex:
+    """Load the exact published CUC 0.4.0 for native Burns modules and audits.
+
+    Canonical addresses are used; alternate names and catalogue aliases are not
+    asserted as Burns references. The explicit legacy v1 writer remains 0.2.8-only.
+    """
+    return _load_verified_cuc_index(
+        Path(path),
+        compatibility=_verify_cuc_040_files(path),
+        required_features=CUC_040_REQUIRED_FEATURES,
+        expected_counts=CUC_040_COUNTS,
+        expected_section_features=CUC_040_SECTION_FEATURES,
+    )

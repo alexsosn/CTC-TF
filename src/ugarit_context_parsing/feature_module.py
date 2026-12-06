@@ -24,7 +24,17 @@ from .alignment import (
     build_alignment_report,
 )
 from .annotations import NormalizedBurnsSource
-from .cuc_index import ReviewedCucIndex, reviewed_cuc_compatibility_payload
+from .cuc_index import (
+    CucCompatibility,
+    CUC_040_COMMIT,
+    CUC_040_FILES,
+    CUC_040_MANIFEST_SHA256,
+    CUC_040_VERSION,
+    REVIEWED_CUC_REPOSITORY,
+    ReviewedCucIndex,
+    cuc_040_compatibility_payload,
+    reviewed_cuc_compatibility_payload,
+)
 from .module import _compatibility_payload
 from .publication import publish_stage_noreplace, reject_symlinked_output_path
 from .tablet_findspots import BurnsTabletFindspots, derive_tablet_findspots
@@ -86,8 +96,25 @@ def _feature_name(base: str, lane: int) -> str:
     return f"{base}_{lane}"
 
 
-def _feature_metadata(name: str, *, value_type: str, description: str) -> dict[str, str]:
-    compatibility = reviewed_cuc_compatibility_payload()
+def _native_compatibility_payload(index: ReviewedCucIndex) -> dict[str, object]:
+    identity = index.compatibility
+    if identity is not None and identity.version == CUC_040_VERSION:
+        expected = CucCompatibility(
+            repository=REVIEWED_CUC_REPOSITORY,
+            commit=CUC_040_COMMIT,
+            version=CUC_040_VERSION,
+            manifest_sha256=CUC_040_MANIFEST_SHA256,
+            files=tuple(sorted(CUC_040_FILES.items())),
+        )
+        if identity != expected:
+            raise ValueError("Burns feature module requires the exact published CUC 0.4.0 identity")
+        return cuc_040_compatibility_payload()
+    return _compatibility_payload(index)
+
+
+def _feature_metadata(
+    name: str, *, value_type: str, description: str, compatibility: Mapping[str, object],
+) -> dict[str, str]:
     return {
         "valueType": value_type,
         "module": "Burns",
@@ -148,7 +175,7 @@ def build_feature_module(
 ) -> BurnsFeatureModule:
     """Build a weft-only Burns module on existing CUC word/tablet nodes."""
 
-    compatibility = _compatibility_payload(index)
+    compatibility = _native_compatibility_payload(index)
     build_alignment_report(source, alignments, index)
 
     annotations = {item.annotation_id: item for item in source.annotations}
@@ -239,24 +266,28 @@ def build_feature_module(
         if name.startswith("burns_span_length_"):
             metadata[name] = _feature_metadata(
                 name,
+                compatibility=compatibility,
                 value_type="int",
                 description="Length in CUC words of one exact Burns lexical occurrence lane",
             )
         elif name in _FINDSPOT_FIELDS:
             metadata[name] = _feature_metadata(
                 name,
+                compatibility=compatibility,
                 value_type="str",
                 description="Consistent Burns observation on an existing CUC tablet",
             )
         else:
             metadata[name] = _feature_metadata(
                 name,
+                compatibility=compatibility,
                 value_type="str",
                 description="Scalar metadata for one exact Burns lexical occurrence lane",
             )
     for name in immutable_edges:
         metadata[name] = _feature_metadata(
             name,
+            compatibility=compatibility,
             value_type="int",
             description=(
                 "Subsequent CUC word members of one exact Burns lexical occurrence; "
@@ -376,6 +407,17 @@ def write_feature_module(
         raise ValueError("Burns feature module report has wrong schema")
     if report.get("cuc_compatibility") != dict(module.compatibility):
         raise ValueError("Burns feature module report has wrong CUC compatibility identity")
+    if dict(module.compatibility) not in (
+        reviewed_cuc_compatibility_payload(), cuc_040_compatibility_payload(),
+    ):
+        raise ValueError("Burns feature module has an unsupported CUC compatibility identity")
+    for metadata in module.metadata.values():
+        for field, key in (
+            ("cucRepository", "repository"), ("cucCommit", "commit"),
+            ("cucVersion", "version"), ("cucManifestSha256", "manifest_sha256"),
+        ):
+            if metadata.get(field) != module.compatibility[key]:
+                raise ValueError("Burns feature metadata disagrees with CUC compatibility identity")
 
     counts = report.get("counts")
     expected_counts = {

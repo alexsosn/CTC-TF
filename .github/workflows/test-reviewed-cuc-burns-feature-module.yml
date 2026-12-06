@@ -54,3 +54,12 @@ jobs:
         run: python -m pip install . .context-fabric/libs/core '.context-fabric/libs/mcp[dev]'
       - name: Prove real CUC feature-only Burns module is searchable through cfabric-mcp
         run: python scripts/check_reviewed_cuc_burns_feature_module.py .cuc/tf/0.2.8
+      - name: Prove the same cfabric-mcp research path on published CUC 0.4.0
+        shell: bash
+        run: |
+          set -euo pipefail
+          release=4ae4c9312a161e938c9173c718d359d84721ca8c
+          mkdir "$RUNNER_TEMP/cuc-040"
+          git -C .cuc fetch --no-tags --depth=1 origin "$release"
+          git -C .cuc archive "$release" tf/0.4.0 | tar -x -C "$RUNNER_TEMP/cuc-040"
+          python scripts/check_reviewed_cuc_burns_feature_module.py "$RUNNER_TEMP/cuc-040/tf/0.4.0"

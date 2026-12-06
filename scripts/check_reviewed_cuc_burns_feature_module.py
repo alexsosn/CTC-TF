@@ -18,7 +18,7 @@ from tf.fabric import Fabric
 from ugarit_context_parsing.alignment import BurnsAnchorKind, align_burns_source
 from ugarit_context_parsing.annotations import normalize_workbook_records
 from ugarit_context_parsing.cli import main as materialize_cli
-from ugarit_context_parsing.cuc_index import build_reviewed_cuc_index
+from ugarit_context_parsing.cuc_index import build_cuc_040_index, build_reviewed_cuc_index, has_cuc_040_warp
 from ugarit_context_parsing.feature_module import REPORT_FILE, SCHEMA
 from ugarit_context_parsing.research_queries import iter_burns_occurrences
 from ugarit_context_parsing.source import WORKBOOK_FIELDS, WorkbookRecord
@@ -93,7 +93,7 @@ def run(cuc_dir: Path) -> None:
     from cfabric_mcp.corpus_manager import corpus_manager
 
     cuc = cuc_dir.resolve()
-    index = build_reviewed_cuc_index(cuc)
+    index = build_cuc_040_index(cuc) if has_cuc_040_warp(cuc) else build_reviewed_cuc_index(cuc)
     tablet, column, line, word, label = _unique_word(index)
     p_tablet, p_column, p_line, phrase_words, phrase_label = _unique_phrase(index)
 
@@ -133,6 +133,8 @@ def run(cuc_dir: Path) -> None:
             raise AssertionError("primary feature-only Burns module CLI refused reviewed CUC")
 
         report = json.loads((directory / REPORT_FILE).read_text(encoding="utf-8"))
+        if report["cuc_compatibility"]["commit"] != index.compatibility.commit:
+            raise AssertionError("module report does not bind the loaded CUC parent")
         if report["schema"] != SCHEMA:
             raise AssertionError("wrong feature-only Burns output schema")
         if report["counts"]["exact_lexical_occurrences"] != 3:

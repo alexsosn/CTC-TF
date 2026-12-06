@@ -31,6 +31,7 @@ from ugarit_context_parsing.alignment import (  # noqa: E402
     BurnsAnnotationAlignment,
     _candidate_spans,
     _headword_tokens,
+    _occurrence_id,
     align_burns_source,
     alignment_report_json,
 )
@@ -38,7 +39,11 @@ from ugarit_context_parsing.annotations import (  # noqa: E402
     NormalizedBurnsSource,
     normalize_workbook_records,
 )
-from ugarit_context_parsing.cuc_index import ReviewedCucIndex, build_reviewed_cuc_index  # noqa: E402
+from ugarit_context_parsing.cuc_index import (  # noqa: E402
+    ReviewedCucIndex,
+    build_cuc_040_index,
+    build_reviewed_cuc_index,
+)
 from ugarit_context_parsing.headword_expression import (  # noqa: E402
     SquareBracketMask,
     headword_candidates,
@@ -50,6 +55,7 @@ from ugarit_context_parsing.headword_expression import (  # noqa: E402
     simple_token_slash_candidate_tokens,
 )
 from ugarit_context_parsing.pdf_source import load_pdf_directory  # noqa: E402
+from ugarit_context_parsing.references import BurnsReferenceStatus  # noqa: E402
 
 
 def _counter_payload(counter: Counter[str | int]) -> dict[str, int]:
@@ -2903,6 +2909,154 @@ def aggregate_alignment_stats(
     }
 
 
+def aggregate_cuc_migration(
+    *,
+    baseline: tuple[BurnsAnnotationAlignment, ...],
+    candidate: tuple[BurnsAnnotationAlignment, ...],
+    baseline_index: ReviewedCucIndex,
+    candidate_index: ReviewedCucIndex,
+) -> dict[str, object]:
+    """Compare one source across parents without exporting source or node identities.
+
+    Retention is counted by source occurrence ID. A matching address, token
+    sequence and word position is structural evidence, not proof of unchanged
+    editorial readings. Empty g_cons words are never skipped by the aligner.
+    """
+
+    def inventories(alignments):
+        annotations = {}
+        occurrences = {}
+        for annotation in alignments:
+            if annotation.annotation_id in annotations:
+                raise ValueError("duplicate annotation identity in migration audit")
+            annotations[annotation.annotation_id] = annotation
+            parsed = annotation.parsed_reference
+            if parsed.status is not BurnsReferenceStatus.PARSED:
+                if annotation.occurrences:
+                    raise ValueError("unparsed annotation has occurrence identity")
+                continue
+            by_ordinal = {row.target_ordinal: row for row in annotation.occurrences}
+            if len(by_ordinal) != len(annotation.occurrences):
+                raise ValueError("duplicate occurrence identity in migration audit")
+            missing_tablet = (
+                annotation.disposition is BurnsAlignmentDisposition.OUT_OF_CUC
+                and annotation.reason is BurnsAlignmentReason.TABLET_NOT_IN_CUC
+            )
+            # The production aligner suppresses all occurrence rows for an
+            # out-of-CUC annotation. Its parsed source targets still exist.
+            # Compare those targets without inventing an anchor or match.
+            expected_ordinals = set() if missing_tablet else set(range(len(parsed.targets)))
+            if set(by_ordinal) != expected_ordinals:
+                raise ValueError("parsed target/occurrence identity inventory differs")
+            for ordinal, target in enumerate(parsed.targets):
+                key = _occurrence_id(annotation.annotation_id, ordinal, target)
+                occurrence = by_ordinal.get(ordinal)
+                if occurrence is not None and (
+                    occurrence.occurrence_id != key or occurrence.target != target
+                ):
+                    raise ValueError("occurrence source identity differs from parsed target")
+                if key in occurrences:
+                    raise ValueError("duplicate occurrence identity in migration audit")
+                occurrences[key] = (annotation.annotation_id, ordinal, target, occurrence, annotation)
+        return annotations, occurrences
+
+    old_annotations, old_occurrences = inventories(baseline)
+    new_annotations, new_occurrences = inventories(candidate)
+    if old_annotations.keys() != new_annotations.keys():
+        raise ValueError("annotation identity inventory changed between CUC parents")
+    if old_occurrences.keys() != new_occurrences.keys():
+        raise ValueError("occurrence identity inventory changed between CUC parents")
+
+    def status(value):
+        return f"{value.disposition.value}:{value.reason.value}"
+
+    def exact(value):
+        return (
+            value is not None
+            and value.disposition is BurnsAlignmentDisposition.ALIGNED
+            and value.confidence is BurnsAlignmentConfidence.EXACT_LEXICAL
+            and value.anchor_kind is BurnsAnchorKind.WORD_SPAN
+        )
+
+    def identity(index):
+        parent = index.compatibility
+        if parent is None:
+            return None
+        return {
+            "repository": parent.repository, "version": parent.version,
+            "commit": parent.commit, "manifest_sha256": parent.manifest_sha256,
+        }
+
+    def anchor(value, index, addresses):
+        line_node = value.context_line_node
+        span = value.anchor_nodes
+        if line_node not in addresses or not span:
+            raise ValueError("exact occurrence has invalid anchor identity")
+        line_words = index.line_words[line_node]
+        positions = tuple(line_words.index(word) for word in span)
+        if positions != tuple(range(positions[0], positions[0] + len(span))):
+            raise ValueError("exact occurrence has noncontiguous anchor identity")
+        return (
+            addresses[line_node],
+            tuple(nfc(index.word_g_cons[word]) for word in span),
+            positions,
+        )
+
+    annotation_transitions: Counter[str] = Counter()
+    for key, old in old_annotations.items():
+        new = new_annotations[key]
+        if old.record_ids != new.record_ids or old.parsed_reference != new.parsed_reference:
+            raise ValueError("annotation source identity changed between CUC parents")
+        annotation_transitions[f"{status(old)}->{status(new)}"] += 1
+
+    old_addresses = {node: address for address, node in baseline_index.line_nodes.items()}
+    new_addresses = {node: address for address, node in candidate_index.line_nodes.items()}
+    occurrence_transitions: Counter[str] = Counter()
+    exact_counts = dict(baseline=0, candidate=0, retained=0, lost=0, gained=0)
+    anchor_counts = dict(
+        same_section_tokens_and_word_positions=0,
+        same_section_and_tokens_shifted_position=0,
+        different_section_or_tokens=0,
+    )
+    for key, (old_annotation, old_ordinal, old_target, old, old_summary) in old_occurrences.items():
+        new_annotation, new_ordinal, new_target, new, new_summary = new_occurrences[key]
+        if (old_annotation, old_ordinal, old_target) != (
+            new_annotation, new_ordinal, new_target
+        ):
+            raise ValueError("occurrence source identity changed between CUC parents")
+        old_exact, new_exact = exact(old), exact(new)
+        old_status = "exact_lexical" if old_exact else status(old if old is not None else old_summary)
+        new_status = "exact_lexical" if new_exact else status(new if new is not None else new_summary)
+        occurrence_transitions[f"{old_status}->{new_status}"] += 1
+        exact_counts["baseline"] += int(old_exact)
+        exact_counts["candidate"] += int(new_exact)
+        if old_exact and new_exact:
+            exact_counts["retained"] += 1
+            old_anchor = anchor(old, baseline_index, old_addresses)
+            new_anchor = anchor(new, candidate_index, new_addresses)
+            if old_anchor == new_anchor:
+                anchor_counts["same_section_tokens_and_word_positions"] += 1
+            elif old_anchor[:2] == new_anchor[:2]:
+                anchor_counts["same_section_and_tokens_shifted_position"] += 1
+            else:
+                anchor_counts["different_section_or_tokens"] += 1
+        elif old_exact:
+            exact_counts["lost"] += 1
+        elif new_exact:
+            exact_counts["gained"] += 1
+
+    return {
+        "baseline_parent": identity(baseline_index),
+        "candidate_parent": identity(candidate_index),
+        "annotations": len(old_annotations),
+        "occurrences": len(old_occurrences),
+        "annotation_transitions": _counter_payload(annotation_transitions),
+        "occurrence_transitions": _counter_payload(occurrence_transitions),
+        "exact_lexical": exact_counts,
+        "retained_anchor_comparison": anchor_counts,
+    }
+
+
 def _write_private_report(path: Path, payload: str) -> None:
     """Atomically publish an explicitly requested local report as owner-only."""
 
@@ -2947,6 +3101,11 @@ def main(argv: list[str] | None = None) -> int:
         help="path to the reviewed CUC 0.2.8 Text-Fabric directory",
     )
     parser.add_argument(
+        "--compare-cuc-040",
+        type=Path,
+        help="compare against the exact published CUC 0.4.0 (aggregate audit only)",
+    )
+    parser.add_argument(
         "--workbooks",
         type=Path,
         help="local Workbooks directory; omit to fetch/verify the pinned deposit",
@@ -2989,9 +3148,10 @@ def main(argv: list[str] | None = None) -> int:
     if len(destinations) != len(set(destinations)):
         raise ValueError("private report options resolve to the same destination")
     if destinations:
-        protected_roots = tuple(
-            root.resolve() for root in (ROOT, workbooks_path, args.cuc.expanduser())
-        )
+        input_roots = [ROOT, workbooks_path, args.cuc.expanduser()]
+        if args.compare_cuc_040 is not None:
+            input_roots.append(args.compare_cuc_040.expanduser())
+        protected_roots = tuple(root.resolve() for root in input_roots)
         if any(
             destination.is_relative_to(root)
             for destination in destinations
@@ -3013,6 +3173,13 @@ def main(argv: list[str] | None = None) -> int:
         source=normalized,
         alignments=alignments,
     )
+    if args.compare_cuc_040 is not None:
+        candidate_index = build_cuc_040_index(args.compare_cuc_040.expanduser())
+        candidate_alignments = align_burns_source(normalized, candidate_index)
+        stats["cuc_migration"] = aggregate_cuc_migration(
+            baseline=alignments, candidate=candidate_alignments,
+            baseline_index=index, candidate_index=candidate_index,
+        )
     if args.research_multitoken:
         stats["multitoken_residual_research"] = aggregate_multitoken_residual_research(
             source=normalized, alignments=alignments, index=index,
