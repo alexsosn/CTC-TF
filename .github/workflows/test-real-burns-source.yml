@@ -56,6 +56,40 @@ jobs:
         run: python scripts/parse_workbooks_to_csv.py --output "$RUNNER_TEMP/burns-csv"
       - name: Validate real source coverage, feature-only output, and disk-memory cost
         run: python scripts/check_real_burns_source.py "$RUNNER_TEMP/burns-csv" .cuc/tf/0.2.8 "$RUNNER_TEMP/burns-native"
+      - name: Compare exact Burns alignments against published CUC 0.4.0
+        shell: bash
+        run: |
+          set -euo pipefail
+          release=4ae4c9312a161e938c9173c718d359d84721ca8c
+          mkdir "$RUNNER_TEMP/cuc-040"
+          git -C .cuc fetch --no-tags --depth=1 origin "$release"
+          git -C .cuc archive "$release" tf/0.4.0 | tar -x -C "$RUNNER_TEMP/cuc-040"
+          python scripts/audit_burns_alignment.py \
+            --workbooks Workbooks \
+            --cuc .cuc/tf/0.2.8 \
+            --compare-cuc-040 "$RUNNER_TEMP/cuc-040/tf/0.4.0" \
+            > "$RUNNER_TEMP/burns-cuc-migration.json"
+          python - "$RUNNER_TEMP/burns-cuc-migration.json" "$release" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+
+          payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          migration = payload["cuc_migration"]
+          assert payload["source"] == {"files": 45, "records": 13857, "annotations": 10419}
+          assert migration["baseline_parent"]["version"] == "0.2.8"
+          assert migration["candidate_parent"]["version"] == "0.4.0"
+          assert migration["candidate_parent"]["commit"] == sys.argv[2]
+          exact = migration["exact_lexical"]
+          assert exact["baseline"] == 7402
+          assert exact["baseline"] == exact["retained"] + exact["lost"]
+          assert exact["candidate"] == exact["retained"] + exact["gained"]
+          assert sum(migration["retained_anchor_comparison"].values()) == exact["retained"]
+          assert sum(migration["occurrence_transitions"].values()) == migration["occurrences"]
+          assert sum(migration["annotation_transitions"].values()) == 10419
+          # Only fixed aggregate keys and counts from the audit are logged.
+          print("Burns CUC migration aggregate:", json.dumps(migration, sort_keys=True))
+          PY
       - name: Smoke-test opt-in aggregate-only audit CLI on real Workbooks
         shell: bash
         run: |
