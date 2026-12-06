@@ -90,6 +90,61 @@ jobs:
           # Only fixed aggregate keys and counts from the audit are logged.
           print("Burns CUC migration aggregate:", json.dumps(migration, sort_keys=True))
           PY
+      - name: Materialize and query the real Burns module on CUC 0.4.0
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m ugarit_context_parsing.cli module Workbooks --input-format pdf \
+            --cuc "$RUNNER_TEMP/cuc-040/tf/0.4.0" \
+            --output "$RUNNER_TEMP/burns-native-040"
+          python - "$RUNNER_TEMP/cuc-040/tf/0.4.0" "$RUNNER_TEMP/burns-native-040" "$RUNNER_TEMP/burns-cuc-migration.json" <<'PY'
+          import json
+          import sys
+          from collections import Counter
+          from pathlib import Path
+          from tf.fabric import Fabric
+          from ugarit_context_parsing.cuc_index import cuc_040_compatibility_payload
+          from ugarit_context_parsing.research_queries import iter_burns_occurrences
+
+          parent, output, audit = map(Path, sys.argv[1:])
+          stats = json.loads(audit.read_text(encoding="utf-8"))["cuc_migration"]
+          report = json.loads((output / "burns-feature-module-report.json").read_text(encoding="utf-8"))
+          assert report["cuc_compatibility"] == cuc_040_compatibility_payload()
+          assert report["counts"]["exact_lexical_occurrences"] == stats["exact_lexical"]["candidate"]
+          assert not {"otype.tf", "oslots.tf", "otext.tf"}.intersection(p.name for p in output.iterdir())
+          base = Fabric(locations=[str(parent)], modules=[""], silent="deep").loadAll(silent="deep")
+          composed = Fabric(locations=[str(parent), str(output)], modules=[""], silent="deep").loadAll(silent="deep")
+          assert base is not None and composed is not None
+          assert base.F.otype.maxSlot == composed.F.otype.maxSlot == 177132
+          assert base.F.otype.maxNode == composed.F.otype.maxNode == 222108
+          assert tuple(base.F.otype.items()) == tuple(composed.F.otype.items())
+          for node in range(177133, 222109):
+              assert tuple(base.E.oslots.s(node)) == tuple(composed.E.oslots.s(node))
+          rows = tuple(iter_burns_occurrences(composed))
+          assert len(rows) == report["counts"]["exact_lexical_occurrences"]
+          observed = {row.occurrence_id: (row.annotation_id, row.carrier_node, row.lane, row.span_nodes) for row in rows}
+          expected = {row["occurrence_id"]: (row["annotation_id"], row["carrier_node"], row["lane"], tuple(row["span_nodes"])) for row in report["occurrence_lanes"]}
+          assert len(observed) == len(expected) == len(rows) and observed == expected
+          for name in report["feature_inventory"]:
+              feature = name.removesuffix(".tf")
+              meta = composed.Fs(feature).meta if feature in composed.Fall() else composed.Es(feature).meta
+              assert meta["cucVersion"] == "0.4.0"
+              assert meta["cucCommit"] == report["cuc_compatibility"]["commit"]
+              assert meta["cucManifestSha256"] == report["cuc_compatibility"]["manifest_sha256"]
+          categories = Counter(row.category for row in rows)
+          divine = tuple(iter_burns_occurrences(composed, category="divine_name"))
+          assert len(divine) == categories["divine_name"] and divine
+          baal_cycle = sum(
+              composed.T.sectionFromNode(row.carrier_node)[0] in {f"KTU 1.{i}" for i in range(1, 7)}
+              for row in divine
+          )
+          assert baal_cycle > 0
+          print("Native Burns on CUC 0.4.0:", json.dumps({
+              "exact_occurrences": len(rows), "categories": categories,
+              "baal_cycle_divine_name_occurrences": baal_cycle,
+              "max_lane": report["counts"]["max_lane"], "warp_unchanged": True,
+          }, sort_keys=True))
+          PY
       - name: Smoke-test opt-in aggregate-only audit CLI on real Workbooks
         shell: bash
         run: |

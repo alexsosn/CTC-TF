@@ -12,7 +12,7 @@ from test_burns_tf_module import _index, _source
 from ugarit_context_parsing import cli, cuc_index as ci
 from ugarit_context_parsing.alignment import align_burns_source
 from ugarit_context_parsing.feature_module import (
-    build_feature_module, build_feature_module_report,
+    build_feature_module, build_feature_module_report, write_feature_module,
 )
 
 
@@ -60,6 +60,20 @@ class Cuc040NativeModuleTests(unittest.TestCase):
             index = replace(_index(), compatibility=bad)
             with self.subTest(identity=bad.version), self.assertRaisesRegex(ValueError, "identity|compatibility"):
                 build_feature_module(source, align_burns_source(source, index), index)
+
+    def test_writer_refuses_mixed_metadata_even_when_report_identity_matches(self):
+        source = _source()
+        index = replace(_index(), compatibility=release_identity())
+        alignments = align_burns_source(source, index)
+        module = build_feature_module(source, alignments, index)
+        report = build_feature_module_report(source, alignments, index, module)
+        metadata = {name: dict(value) for name, value in module.metadata.items()}
+        metadata[next(iter(metadata))]["cucVersion"] = "0.2.8"
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "output"
+            with self.assertRaisesRegex(ValueError, "metadata.*compatibility"):
+                write_feature_module(replace(module, metadata=metadata), report, output)
+            self.assertFalse(output.exists())
 
     def test_native_cli_selects_new_loader_only_for_matching_warp(self):
         with tempfile.TemporaryDirectory() as tmp:
