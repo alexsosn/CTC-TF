@@ -69,14 +69,14 @@ REVIEWED_CUC_SECTION_TYPES = ("tablet", "column", "line")
 REVIEWED_CUC_SECTION_FEATURES = ("tablet", "column", "line")
 
 
-# The upstream release is immutable; its qualification for Burns publication
-# is still provisional. This is intentionally not a production parent profile.
-PROVISIONAL_CUC_COMMIT = "4ae4c9312a161e938c9173c718d359d84721ca8c"
-PROVISIONAL_CUC_VERSION = "0.4.0"
-PROVISIONAL_CUC_MANIFEST_SHA256 = (
+# Exact published CUC v0.4.0 profile. Keep the 0.2.8 profile and its
+# legacy compatibility payload immutable for reproducing historical modules.
+CUC_040_COMMIT = "4ae4c9312a161e938c9173c718d359d84721ca8c"
+CUC_040_VERSION = "0.4.0"
+CUC_040_MANIFEST_SHA256 = (
     "db7f8cb32a1e7308925994eeeaaa809274b3b0bab0ff0ca33dd7eb89d7ec89aa"
 )
-PROVISIONAL_CUC_FILES: Mapping[str, CucFileFingerprint] = MappingProxyType({
+CUC_040_FILES: Mapping[str, CucFileFingerprint] = MappingProxyType({
     "column.tf": CucFileFingerprint(1589, "78a72baa2e80061ff3fc1128acef39df3b1ae4ae427d111a5b35a44094ab0e54"),
     "g_cons.tf": CucFileFingerprint(146536, "ad79f4fcdb2f5161d812fb47dda9f909b067e7e71f8b63d6190e05ebf27f0730"),
     "line.tf": CucFileFingerprint(25080, "b99b306e815058dfef26a072d2c3409d3db3ce7b71306f0d14087451337c68e7"),
@@ -87,12 +87,12 @@ PROVISIONAL_CUC_FILES: Mapping[str, CucFileFingerprint] = MappingProxyType({
     "tablet.tf": CucFileFingerprint(4583, "4e51049020ce21b538caf936b2980bed4c58c8b06195e41754e187655c882f11"),
     "tablet@rih.tf": CucFileFingerprint(4989, "fd2ce6d026f276eee5c23c526889648b39d2d11ff67bd9e0c544ec5bab4777c1"),
 })
-PROVISIONAL_CUC_COUNTS: Mapping[str, int] = MappingProxyType({
+CUC_040_COUNTS: Mapping[str, int] = MappingProxyType({
     "sign": 177132, "alias": 3, "boundary": 1417, "column": 534,
     "line": 9554, "tablet": 456, "word": 33012,
 })
-PROVISIONAL_CUC_REQUIRED_FEATURES = ("column", "g_cons", "line", "line_label", "tablet", "tablet@rih")
-PROVISIONAL_CUC_SECTION_FEATURES = ("tablet", "column", "line_label")
+CUC_040_REQUIRED_FEATURES = ("column", "g_cons", "line", "line_label", "tablet", "tablet@rih")
+CUC_040_SECTION_FEATURES = ("tablet", "column", "line_label")
 
 
 @dataclass(frozen=True)
@@ -177,6 +177,25 @@ def reviewed_cuc_compatibility_payload() -> dict[str, object]:
     }
 
 
+def cuc_040_compatibility_payload() -> dict[str, object]:
+    """Canonical native feature-module compatibility for published CUC 0.4.0."""
+    return {
+        "schema": REVIEWED_CUC_COMPATIBILITY_SCHEMA,
+        "repository": REVIEWED_CUC_REPOSITORY,
+        "commit": CUC_040_COMMIT,
+        "version": CUC_040_VERSION,
+        "manifest_sha256": CUC_040_MANIFEST_SHA256,
+        "required_features": list(CUC_040_REQUIRED_FEATURES),
+        "node_type_counts": dict(sorted(CUC_040_COUNTS.items())),
+        "section_types": list(REVIEWED_CUC_SECTION_TYPES),
+        "section_features": list(CUC_040_SECTION_FEATURES),
+        "required_files": {
+            name: {"size": item.size, "sha256": item.sha256}
+            for name, item in sorted(CUC_040_FILES.items())
+        },
+    }
+
+
 def _sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -255,11 +274,11 @@ def _verify_reviewed_cuc_files(path: str | Path) -> CucCompatibility:
     )
 
 
-def _verify_provisional_cuc_files(path: str | Path) -> CucCompatibility:
+def _verify_cuc_040_files(path: str | Path) -> CucCompatibility:
     return _verify_cuc_files(
-        path, files=PROVISIONAL_CUC_FILES,
-        expected_manifest=PROVISIONAL_CUC_MANIFEST_SHA256,
-        commit=PROVISIONAL_CUC_COMMIT, version=PROVISIONAL_CUC_VERSION,
+        path, files=CUC_040_FILES,
+        expected_manifest=CUC_040_MANIFEST_SHA256,
+        commit=CUC_040_COMMIT, version=CUC_040_VERSION,
     )
 
 
@@ -566,17 +585,29 @@ def build_reviewed_cuc_index(path: str | Path) -> ReviewedCucIndex:
     )
 
 
-def build_provisional_cuc_index(path: str | Path) -> ReviewedCucIndex:
-    """Load published CUC 0.4.0 for alignment qualification only.
+def has_cuc_040_warp(path: str | Path) -> bool:
+    """Select a known profile by bytes, never by directory name or version claim.
 
-    The production module writer still rejects this identity. Canonical
-    addresses are used; alternate names and catalogue aliases are not
-    asserted as Burns references.
+    This is only a selector. The selected loader verifies every required file.
+    """
+    root = Path(path)
+    warp = root / "otype.tf"
+    if root.is_symlink() or not root.is_dir() or warp.is_symlink() or not warp.is_file():
+        return False
+    expected = CUC_040_FILES["otype.tf"]
+    return warp.stat().st_size == expected.size and _sha256_file(warp) == expected.sha256
+
+
+def build_cuc_040_index(path: str | Path) -> ReviewedCucIndex:
+    """Load the exact published CUC 0.4.0 for native Burns modules and audits.
+
+    Canonical addresses are used; alternate names and catalogue aliases are not
+    asserted as Burns references. The explicit legacy v1 writer remains 0.2.8-only.
     """
     return _load_verified_cuc_index(
         Path(path),
-        compatibility=_verify_provisional_cuc_files(path),
-        required_features=PROVISIONAL_CUC_REQUIRED_FEATURES,
-        expected_counts=PROVISIONAL_CUC_COUNTS,
-        expected_section_features=PROVISIONAL_CUC_SECTION_FEATURES,
+        compatibility=_verify_cuc_040_files(path),
+        required_features=CUC_040_REQUIRED_FEATURES,
+        expected_counts=CUC_040_COUNTS,
+        expected_section_features=CUC_040_SECTION_FEATURES,
     )

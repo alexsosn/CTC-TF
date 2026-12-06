@@ -5,7 +5,10 @@ from pathlib import Path
 
 from .alignment import align_burns_source
 from .annotations import BurnsNormalizationError, normalize_workbook_records
-from .cuc_index import CucCompatibilityError, build_reviewed_cuc_index
+from .cuc_index import (
+    CucCompatibilityError, build_cuc_040_index, build_reviewed_cuc_index,
+    has_cuc_040_warp,
+)
 from .feature_module import (
     build_feature_module,
     build_feature_module_report,
@@ -28,7 +31,7 @@ def _add_cuc_argument(parser: argparse.ArgumentParser) -> None:
         "--cuc",
         type=Path,
         required=True,
-        help="exact reviewed CUC 0.2.8 Text-Fabric directory (load before Burns at query time)",
+        help="exact CUC 0.2.8 or 0.4.0 TF directory (module-v1: 0.2.8 only; load before Burns)",
     )
 
 
@@ -131,7 +134,11 @@ def _run_feature_module(args: argparse.Namespace) -> int:
     except BurnsNormalizationError as exc:
         raise SystemExit(f"Burns normalization failed: {exc}") from exc
     try:
-        index = build_reviewed_cuc_index(args.cuc)
+        index = (
+            build_cuc_040_index(args.cuc)
+            if has_cuc_040_warp(args.cuc)
+            else build_reviewed_cuc_index(args.cuc)
+        )
     except CucCompatibilityError as exc:
         raise SystemExit(f"CUC validation failed: {exc}") from exc
 

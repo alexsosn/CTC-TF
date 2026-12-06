@@ -31,21 +31,21 @@ COUNTS = dict(sign=177132, alias=3, boundary=1417, column=534, line=9554, tablet
 
 class ProvisionalCucTests(unittest.TestCase):
     def test_pinned_candidate_profile_is_exact(self):
-        self.assertEqual(ci.PROVISIONAL_CUC_COMMIT, COMMIT)
-        self.assertEqual(ci.PROVISIONAL_CUC_VERSION, "0.4.0")
-        self.assertEqual(ci.PROVISIONAL_CUC_COUNTS, COUNTS)
-        self.assertIsInstance(ci.PROVISIONAL_CUC_FILES, MappingProxyType)
+        self.assertEqual(ci.CUC_040_COMMIT, COMMIT)
+        self.assertEqual(ci.CUC_040_VERSION, "0.4.0")
+        self.assertEqual(ci.CUC_040_COUNTS, COUNTS)
+        self.assertIsInstance(ci.CUC_040_FILES, MappingProxyType)
         self.assertEqual(
-            {name: (item.size, item.sha256) for name, item in ci.PROVISIONAL_CUC_FILES.items()},
+            {name: (item.size, item.sha256) for name, item in ci.CUC_040_FILES.items()},
             EXPECTED,
         )
-        self.assertEqual(ci.PROVISIONAL_CUC_SECTION_FEATURES, ("tablet", "column", "line_label"))
-        self.assertEqual(ci.PROVISIONAL_CUC_MANIFEST_SHA256, MANIFEST)
+        self.assertEqual(ci.CUC_040_SECTION_FEATURES, ("tablet", "column", "line_label"))
+        self.assertEqual(ci.CUC_040_MANIFEST_SHA256, MANIFEST)
         payload = {name: {"size": size, "sha256": digest} for name, (size, digest) in EXPECTED.items()}
         self.assertEqual(hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest(), MANIFEST)
 
     def test_provisional_loader_has_no_trust_override(self):
-        self.assertEqual(tuple(inspect.signature(ci.build_provisional_cuc_index).parameters), ("path",))
+        self.assertEqual(tuple(inspect.signature(ci.build_cuc_040_index).parameters), ("path",))
         self.assertEqual(tuple(inspect.signature(ci.build_reviewed_cuc_index).parameters), ("path",))
 
     def test_provisional_file_gate_checks_every_digest_and_size(self):
@@ -56,7 +56,7 @@ class ProvisionalCucTests(unittest.TestCase):
             for name, (size, _) in EXPECTED.items():
                 (root / name).write_bytes(b"\0" * size)
             with patch.object(ci, "_sha256_file", side_effect=lambda p: EXPECTED[p.name][1]) as digest:
-                identity = ci._verify_provisional_cuc_files(root)
+                identity = ci._verify_cuc_040_files(root)
                 self.assertEqual(identity.commit, COMMIT)
                 self.assertEqual(identity.version, "0.4.0")
                 self.assertEqual(identity.manifest_sha256, MANIFEST)
@@ -67,15 +67,15 @@ class ProvisionalCucTests(unittest.TestCase):
                 with self.subTest(name=name):
                     with patch.object(ci, "_sha256_file", side_effect=lambda p: "0" * 64 if p.name == name else EXPECTED[p.name][1]):
                         with self.assertRaisesRegex(ci.CucCompatibilityError, "fingerprint"):
-                            ci._verify_provisional_cuc_files(root)
+                            ci._verify_cuc_040_files(root)
                     (root / name).write_bytes(b"\0" * (size + 1))
                     with patch.object(ci, "_sha256_file", side_effect=lambda p: EXPECTED[p.name][1]):
                         with self.assertRaisesRegex(ci.CucCompatibilityError, "fingerprint"):
-                            ci._verify_provisional_cuc_files(root)
+                            ci._verify_cuc_040_files(root)
                     (root / name).write_bytes(b"\0" * size)
             # With real hashing, the fabricated files must be refused.
             with self.assertRaisesRegex(ci.CucCompatibilityError, "fingerprint"):
-                ci.build_provisional_cuc_index(root)
+                ci.build_cuc_040_index(root)
             with self.assertRaisesRegex(ci.CucCompatibilityError, "fingerprint"):
                 ci.build_reviewed_cuc_index(root)
 
@@ -87,13 +87,13 @@ class ProvisionalCucTests(unittest.TestCase):
             with patch.object(ci, "_sha256_file", side_effect=lambda p: EXPECTED[p.name][1]):
                 (root / "otext.tf").unlink()
                 with self.assertRaisesRegex(ci.CucCompatibilityError, "missing"):
-                    ci._verify_provisional_cuc_files(root)
+                    ci._verify_cuc_040_files(root)
                 (root / "otext.tf").write_bytes(b"\0" * EXPECTED["otext.tf"][0])
                 path = root / "line_label.tf"
                 path.rename(root / "actual.tf")
                 path.symlink_to(root / "actual.tf")
                 with self.assertRaisesRegex(ci.CucCompatibilityError, "symlink"):
-                    ci._verify_provisional_cuc_files(root)
+                    ci._verify_cuc_040_files(root)
 
     def test_reviewed_identity_unchanged(self):
         self.assertEqual(ci.reviewed_cuc_compatibility_payload()["version"], "0.2.8")

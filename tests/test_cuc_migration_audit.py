@@ -97,7 +97,7 @@ class CucMigrationAuditTests(unittest.TestCase):
         with (
             patch.object(audit, "load_pdf_directory", return_value=pdf) as load_pdf,
             patch.object(audit, "build_reviewed_cuc_index", return_value=self.old) as baseline,
-            patch.object(audit, "build_provisional_cuc_index", return_value=self.new) as candidate,
+            patch.object(audit, "build_cuc_040_index", return_value=self.new) as candidate,
             patch.object(audit, "ensure", side_effect=AssertionError("unexpected download")),
             patch.object(audit, "_write_private_report") as private,
             redirect_stdout(stdout),

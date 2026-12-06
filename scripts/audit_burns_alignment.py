@@ -31,6 +31,7 @@ from ugarit_context_parsing.alignment import (  # noqa: E402
     BurnsAnnotationAlignment,
     _candidate_spans,
     _headword_tokens,
+    _occurrence_id,
     align_burns_source,
     alignment_report_json,
 )
@@ -40,7 +41,7 @@ from ugarit_context_parsing.annotations import (  # noqa: E402
 )
 from ugarit_context_parsing.cuc_index import (  # noqa: E402
     ReviewedCucIndex,
-    build_provisional_cuc_index,
+    build_cuc_040_index,
     build_reviewed_cuc_index,
 )
 from ugarit_context_parsing.headword_expression import (  # noqa: E402
@@ -54,6 +55,7 @@ from ugarit_context_parsing.headword_expression import (  # noqa: E402
     simple_token_slash_candidate_tokens,
 )
 from ugarit_context_parsing.pdf_source import load_pdf_directory  # noqa: E402
+from ugarit_context_parsing.references import BurnsReferenceStatus  # noqa: E402
 
 
 def _counter_payload(counter: Counter[str | int]) -> dict[str, int]:
@@ -2928,10 +2930,34 @@ def aggregate_cuc_migration(
             if annotation.annotation_id in annotations:
                 raise ValueError("duplicate annotation identity in migration audit")
             annotations[annotation.annotation_id] = annotation
-            for occurrence in annotation.occurrences:
-                if occurrence.occurrence_id in occurrences:
+            parsed = annotation.parsed_reference
+            if parsed.status is not BurnsReferenceStatus.PARSED:
+                if annotation.occurrences:
+                    raise ValueError("unparsed annotation has occurrence identity")
+                continue
+            by_ordinal = {row.target_ordinal: row for row in annotation.occurrences}
+            if len(by_ordinal) != len(annotation.occurrences):
+                raise ValueError("duplicate occurrence identity in migration audit")
+            missing_tablet = (
+                annotation.disposition is BurnsAlignmentDisposition.OUT_OF_CUC
+                and annotation.reason is BurnsAlignmentReason.TABLET_NOT_IN_CUC
+            )
+            # The production aligner suppresses all occurrence rows for an
+            # out-of-CUC annotation. Its parsed source targets still exist.
+            # Compare those targets without inventing an anchor or match.
+            expected_ordinals = set() if missing_tablet else set(range(len(parsed.targets)))
+            if set(by_ordinal) != expected_ordinals:
+                raise ValueError("parsed target/occurrence identity inventory differs")
+            for ordinal, target in enumerate(parsed.targets):
+                key = _occurrence_id(annotation.annotation_id, ordinal, target)
+                occurrence = by_ordinal.get(ordinal)
+                if occurrence is not None and (
+                    occurrence.occurrence_id != key or occurrence.target != target
+                ):
+                    raise ValueError("occurrence source identity differs from parsed target")
+                if key in occurrences:
                     raise ValueError("duplicate occurrence identity in migration audit")
-                occurrences[occurrence.occurrence_id] = (annotation.annotation_id, occurrence)
+                occurrences[key] = (annotation.annotation_id, ordinal, target, occurrence, annotation)
         return annotations, occurrences
 
     old_annotations, old_occurrences = inventories(baseline)
@@ -2946,7 +2972,8 @@ def aggregate_cuc_migration(
 
     def exact(value):
         return (
-            value.disposition is BurnsAlignmentDisposition.ALIGNED
+            value is not None
+            and value.disposition is BurnsAlignmentDisposition.ALIGNED
             and value.confidence is BurnsAlignmentConfidence.EXACT_LEXICAL
             and value.anchor_kind is BurnsAnchorKind.WORD_SPAN
         )
@@ -2991,15 +3018,15 @@ def aggregate_cuc_migration(
         same_section_and_tokens_shifted_position=0,
         different_section_or_tokens=0,
     )
-    for key, (old_annotation, old) in old_occurrences.items():
-        new_annotation, new = new_occurrences[key]
-        if (old_annotation, old.target_ordinal, old.target) != (
-            new_annotation, new.target_ordinal, new.target
+    for key, (old_annotation, old_ordinal, old_target, old, old_summary) in old_occurrences.items():
+        new_annotation, new_ordinal, new_target, new, new_summary = new_occurrences[key]
+        if (old_annotation, old_ordinal, old_target) != (
+            new_annotation, new_ordinal, new_target
         ):
             raise ValueError("occurrence source identity changed between CUC parents")
         old_exact, new_exact = exact(old), exact(new)
-        old_status = "exact_lexical" if old_exact else status(old)
-        new_status = "exact_lexical" if new_exact else status(new)
+        old_status = "exact_lexical" if old_exact else status(old if old is not None else old_summary)
+        new_status = "exact_lexical" if new_exact else status(new if new is not None else new_summary)
         occurrence_transitions[f"{old_status}->{new_status}"] += 1
         exact_counts["baseline"] += int(old_exact)
         exact_counts["candidate"] += int(new_exact)
@@ -3147,7 +3174,7 @@ def main(argv: list[str] | None = None) -> int:
         alignments=alignments,
     )
     if args.compare_cuc_040 is not None:
-        candidate_index = build_provisional_cuc_index(args.compare_cuc_040.expanduser())
+        candidate_index = build_cuc_040_index(args.compare_cuc_040.expanduser())
         candidate_alignments = align_burns_source(normalized, candidate_index)
         stats["cuc_migration"] = aggregate_cuc_migration(
             baseline=alignments, candidate=candidate_alignments,

@@ -19,10 +19,10 @@ from ugarit_context_parsing.feature_module import (
 def release_identity():
     return ci.CucCompatibility(
         repository=ci.REVIEWED_CUC_REPOSITORY,
-        commit=ci.PROVISIONAL_CUC_COMMIT,
-        version=ci.PROVISIONAL_CUC_VERSION,
-        manifest_sha256=ci.PROVISIONAL_CUC_MANIFEST_SHA256,
-        files=tuple(sorted(ci.PROVISIONAL_CUC_FILES.items())),
+        commit=ci.CUC_040_COMMIT,
+        version=ci.CUC_040_VERSION,
+        manifest_sha256=ci.CUC_040_MANIFEST_SHA256,
+        files=tuple(sorted(ci.CUC_040_FILES.items())),
     )
 
 
@@ -35,12 +35,12 @@ class Cuc040NativeModuleTests(unittest.TestCase):
         module = build_feature_module(source, alignments, index)
         report = build_feature_module_report(source, alignments, index, module)
         identity = report["cuc_compatibility"]
-        self.assertEqual(identity["commit"], ci.PROVISIONAL_CUC_COMMIT)
+        self.assertEqual(identity["commit"], ci.CUC_040_COMMIT)
         self.assertEqual(identity["version"], "0.4.0")
-        self.assertEqual(identity["manifest_sha256"], ci.PROVISIONAL_CUC_MANIFEST_SHA256)
-        self.assertEqual(identity["node_type_counts"], ci.PROVISIONAL_CUC_COUNTS)
+        self.assertEqual(identity["manifest_sha256"], ci.CUC_040_MANIFEST_SHA256)
+        self.assertEqual(identity["node_type_counts"], ci.CUC_040_COUNTS)
         self.assertEqual(identity["section_features"], ["tablet", "column", "line_label"])
-        self.assertEqual(set(identity["required_files"]), set(ci.PROVISIONAL_CUC_FILES))
+        self.assertEqual(set(identity["required_files"]), set(ci.CUC_040_FILES))
         self.assertTrue(module.metadata)
         for metadata in module.metadata.values():
             self.assertEqual(metadata["cucCommit"], identity["commit"])
@@ -75,7 +75,7 @@ class Cuc040NativeModuleTests(unittest.TestCase):
                 patch.object(cli, "_load_source", return_value=raw),
                 patch.object(cli, "normalize_workbook_records", return_value=normalized),
                 patch.object(cli, "has_cuc_040_warp", return_value=True),
-                patch.object(cli, "build_provisional_cuc_index", return_value="release-index") as new,
+                patch.object(cli, "build_cuc_040_index", return_value="release-index") as new,
                 patch.object(cli, "build_reviewed_cuc_index") as old,
                 patch.object(cli, "align_burns_source", return_value=("alignment",)),
                 patch.object(cli, "build_feature_module", return_value="module") as build,
@@ -98,8 +98,8 @@ class Cuc040NativeModuleTests(unittest.TestCase):
             wrong.mkdir()
             arbitrary = root / "renamed"
             arbitrary.mkdir()
-            (arbitrary / "otype.tf").write_bytes(b"\0" * ci.PROVISIONAL_CUC_FILES["otype.tf"].size)
-            with patch.object(ci, "_sha256_file", return_value=ci.PROVISIONAL_CUC_FILES["otype.tf"].sha256):
+            (arbitrary / "otype.tf").write_bytes(b"\0" * ci.CUC_040_FILES["otype.tf"].size)
+            with patch.object(ci, "_sha256_file", return_value=ci.CUC_040_FILES["otype.tf"].sha256):
                 self.assertFalse(ci.has_cuc_040_warp(wrong))
                 self.assertTrue(ci.has_cuc_040_warp(arbitrary))
             self.assertFalse(ci.has_cuc_040_warp(arbitrary))
