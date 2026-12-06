@@ -1,4 +1,4 @@
-"""Acceptance boundary for the pinned, audit-only CUC 0.4.0 candidate (#156)."""
+"""Acceptance boundary for the published CUC 0.4.0 pending Burns qualification (#156)."""
 import hashlib
 import inspect
 import json
@@ -24,7 +24,7 @@ EXPECTED = {
     "tablet.tf": (4583, "4e51049020ce21b538caf936b2980bed4c58c8b06195e41754e187655c882f11"),
     "tablet@rih.tf": (4989, "fd2ce6d026f276eee5c23c526889648b39d2d11ff67bd9e0c544ec5bab4777c1"),
 }
-COMMIT = "64c188da6d2dad0f2960769c40953994900e4571"
+COMMIT = "4ae4c9312a161e938c9173c718d359d84721ca8c"
 MANIFEST = "db7f8cb32a1e7308925994eeeaaa809274b3b0bab0ff0ca33dd7eb89d7ec89aa"
 COUNTS = dict(sign=177132, alias=3, boundary=1417, column=534, line=9554, tablet=456, word=33012)
 
